@@ -255,6 +255,14 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const sum=(a,f)=>a.reduce((t,x)=>t+(+f(x)||0),0);
 const digits=s=>String(s||'').replace(/\D/g,'');
 const rnd=a=>a[Math.floor(Math.random()*a.length)];
+function fmtPhone(v){
+  let d=digits(v);if(d.length>11&&d.startsWith('55'))d=d.slice(2);d=d.replace(/^0+/,'').slice(0,11);
+  if(!d)return'';
+  if(d.length<=2)return'('+d;
+  if(d.length<=6)return`(${d.slice(0,2)}) ${d.slice(2)}`;
+  if(d.length<=10)return`(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}`;
+  return`(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`;
+}
 
 /* ============ dados ============ */
 const KEY='edvania_salgados_v1';
@@ -555,17 +563,18 @@ function showOrder(id){
    <div class="stbtns">${Object.entries(STATUS).map(([k,v])=>`<button class="${o.status===k?'on':''}" data-action="set-status" data-id="${o.id}" data-s="${k}">${v}</button>`).join('')}</div>
    <div class="actions" style="justify-content:flex-start;margin-top:6px">
     ${c.due>0.004&&o.status!=='cancelado'?`<button class="btn green" data-action="mark-paid" data-id="${o.id}">✓ Marcar como pago</button>`:''}
-    ${o.phone?`<a class="btn sec" target="_blank" rel="noopener" href="${waLink(o)}">💬 WhatsApp</a>`:''}
+    ${o.phone?`<button class="btn sec" data-action="wa" data-id="${o.id}">💬 WhatsApp</button><button class="btn ghost" data-action="copy-msg" data-id="${o.id}">📋 Copiar mensagem</button>`:''}
     <button class="btn ghost" data-action="edit-order" data-id="${o.id}">✏️ Editar</button>
     <button class="btn danger" data-action="del-order" data-id="${o.id}">🗑 Excluir</button>
    </div>`,true);
 }
-function waLink(o){
-  let p=digits(o.phone);if(p.length<=11)p='55'+p;
+function waPhone(o){let p=digits(o.phone).replace(/^0+/,'');if(p.length<=11)p='55'+p;return p}
+function waMsg(o){
   const c=calc(o);
-  const msg=`Olá, ${o.client}! Aqui é da Edvania Salgados 🥟\nPedido #${o.num}: ${o.items.map(i=>i.qty+' '+i.name).join(', ')}\nTotal: ${money(c.total)}${c.due>0.004?' (falta pagar '+money(c.due)+')':' (pago)'}${o.deliveryDate?'\n'+(o.type==='entrega'?'Entrega':'Retirada')+': '+fmtD(o.deliveryDate)+(o.deliveryTime?' às '+o.deliveryTime:''):''}`;
-  return `https://wa.me/${p}?text=${encodeURIComponent(msg)}`;
+  return `Olá, ${o.client}! Aqui é da Edvania Salgados 🥟\nPedido #${o.num}: ${o.items.map(i=>i.qty+' '+i.name).join(', ')}\nTotal: ${money(c.total)}${c.due>0.004?' (falta pagar '+money(c.due)+')':' (pago)'}${o.deliveryDate?'\n'+(o.type==='entrega'?'Entrega':'Retirada')+': '+fmtD(o.deliveryDate)+(o.deliveryTime?' às '+o.deliveryTime:''):''}`;
 }
+const waLink=o=>`https://api.whatsapp.com/send?phone=${waPhone(o)}&text=${encodeURIComponent(waMsg(o))}`;
+async function copyText(t){try{await navigator.clipboard.writeText(t);return true}catch(e){try{const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();const ok=document.execCommand('copy');ta.remove();return ok}catch(e2){return false}}}
 
 /* ============ formulário de pedido ============ */
 function itemRow(it={}){
@@ -586,7 +595,7 @@ function orderForm(id){
   <form id="f-order" class="form" autocomplete="off" data-id="${o?o.id:''}">
    <label class="full">Cliente<input name="client" list="dl-clients" required value="${esc(d.client)}" placeholder="Nome do cliente"></label>
    <datalist id="dl-clients">${S.clients.map(c=>`<option value="${esc(c.name)}">`).join('')}</datalist>
-   <label>Telefone / WhatsApp<input name="phone" inputmode="tel" value="${esc(d.phone)}" placeholder="(85) 99999-9999"></label>
+   <label>Telefone / WhatsApp<input name="phone" inputmode="tel" maxlength="15" value="${esc(fmtPhone(d.phone))}" placeholder="(xx) xxxxx-xxxx"></label>
    <label>Data do pedido<input type="date" name="date" required value="${d.date}"></label>
    <label>Data de entrega / retirada<input type="date" name="ddate" required value="${d.deliveryDate||''}"></label>
    <label>Horário<input type="time" name="dtime" value="${d.deliveryTime||''}"></label>
@@ -629,7 +638,7 @@ function saveOrder(f){
   const total=Math.max(0,sum(items,i=>i.qty*i.price)-discount+fee);
   let paid=0;
   if(f.elements.pstatus.value==='pago')paid=total;else if(f.elements.pstatus.value==='parcial')paid=Math.min(+f.elements.paidamt.value||0,total);
-  const data={client,phone:f.elements.phone.value.trim(),date:f.elements.date.value,deliveryDate:f.elements.ddate.value,deliveryTime:f.elements.dtime.value,type:f.elements.type.value,
+  const data={client,phone:fmtPhone(f.elements.phone.value),date:f.elements.date.value,deliveryDate:f.elements.ddate.value,deliveryTime:f.elements.dtime.value,type:f.elements.type.value,
     address:f.elements.type.value==='entrega'?f.elements.addr.value.trim():'',items,discount,fee,payMethod:f.elements.method.value,paid,status:f.elements.status.value,notes:f.elements.notes.value.trim()};
   const id=f.dataset.id;
   if(id){Object.assign(S.orders.find(o=>o.id===id),data)}
@@ -646,7 +655,7 @@ function clientForm(id){
   const c=id?S.clients.find(x=>x.id===id):{name:'',phone:'',address:''};
   openModal(id?'Editar cliente':'Novo cliente',`<form id="f-client" class="form" data-id="${id||''}" autocomplete="off">
    <label class="full">Nome<input name="name" required value="${esc(c.name)}"></label>
-   <label>Telefone / WhatsApp<input name="phone" inputmode="tel" value="${esc(c.phone)}"></label>
+   <label>Telefone / WhatsApp<input name="phone" inputmode="tel" maxlength="15" value="${esc(fmtPhone(c.phone))}" placeholder="(xx) xxxxx-xxxx"></label>
    <label>Endereço<input name="address" value="${esc(c.address)}"></label>
    <div class="full actions">${id?'<button type="button" class="btn danger" data-action="del-client" data-id="'+id+'">Excluir</button>':''}<button type="button" class="btn ghost" data-action="close">Cancelar</button><button class="btn">Salvar</button></div></form>`);
 }
@@ -710,6 +719,8 @@ document.addEventListener('click',e=>{
     case'list':showList(el.dataset.k);break;
     case'kpi':kpiClick(el.dataset.k);break;
     case'open':showOrder(id);break;
+    case'wa':{const o=S.orders.find(x=>x.id===id);const w=window.open(waLink(o),'_blank','noopener');if(!w){copyText(waMsg(o)).then(ok=>toast(ok?'Seu navegador bloqueou a abertura. Mensagem copiada: cole no WhatsApp ✓':'Não consegui abrir o WhatsApp'))}break}
+    case'copy-msg':{const o=S.orders.find(x=>x.id===id);copyText(waMsg(o)).then(ok=>toast(ok?'Mensagem copiada ✓':'Não consegui copiar'));break}
     case'new-order':orderForm();break;
     case'edit-order':orderForm(id);break;
     case'add-item':$('#items').insertAdjacentHTML('beforeend',itemRow());break;
@@ -745,18 +756,19 @@ document.addEventListener('change',e=>{
   }
   if(t.name==='type'&&t.form&&t.form.id==='f-order')$('#l-addr').style.display=t.value==='entrega'?'flex':'none';
   if(t.name==='pstatus')$('#l-paid').style.display=t.value==='parcial'?'flex':'none';
-  if(t.name==='client'&&t.form&&t.form.id==='f-order'){const c=S.clients.find(c=>c.name.trim().toLowerCase()===t.value.trim().toLowerCase());if(c){if(!t.form.elements.phone.value)t.form.elements.phone.value=c.phone||'';if(!t.form.elements.addr.value&&c.address)t.form.elements.addr.value=c.address}}
+  if(t.name==='client'&&t.form&&t.form.id==='f-order'){const c=S.clients.find(c=>c.name.trim().toLowerCase()===t.value.trim().toLowerCase());if(c){if(!t.form.elements.phone.value)t.form.elements.phone.value=fmtPhone(c.phone);if(!t.form.elements.addr.value&&c.address)t.form.elements.addr.value=c.address}}
 });
 document.addEventListener('input',e=>{
   const t=e.target;
   if(t.id==='q'){UI.q=t.value;$('#olist').innerHTML=olistHTML();return}
+  if(t.name==='phone'&&t.form){const f=fmtPhone(t.value);if(f!==t.value)t.value=f;return}
   if(t.closest&&t.closest('#f-order'))recalcForm();
 });
 document.addEventListener('submit',e=>{
   e.preventDefault();const f=e.target,id=f.dataset.id;
   if(f.id==='f-order')return saveOrder(f);
   if(f.id==='f-client'){
-    const d={name:f.elements.name.value.trim(),phone:f.elements.phone.value.trim(),address:f.elements.address.value.trim()};if(!d.name)return;
+    const d={name:f.elements.name.value.trim(),phone:fmtPhone(f.elements.phone.value),address:f.elements.address.value.trim()};if(!d.name)return;
     if(id)Object.assign(S.clients.find(c=>c.id===id),d);else S.clients.push({id:uid(),...d});
   }
   if(f.id==='f-prod'){
