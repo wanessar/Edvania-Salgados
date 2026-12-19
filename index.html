@@ -982,6 +982,9 @@ $('#imp').addEventListener('change',e=>{
     catch(err){toast('Arquivo de backup inválido')}e.target.value=''};
   r.readAsText(file);
 });
+  SUPABASE_URL: "https://yyfckypfehywmgqtqmeb.supabase.co",
+  SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl5ZmNreXBmZWh5d21ncXRxbWViIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3MTA3MzYsImV4cCI6MjExMzI4NjczNn0.tUO4NLu9juJmcZu3sm5njT-2DHBreF2Ki6m1nhy0ymc"
+};
 
 if(WANT_CLOUD&&!CLOUD)gate(gateHead+'<p style="margin:16px 0"><b>Não consegui carregar o Supabase.</b><br><small style="color:var(--mut)">Verifique a internet e recarregue a página.</small></p>');
 else if(CLOUD)initCloud();
