@@ -256,8 +256,8 @@ td.n,th.n{text-align:right;white-space:nowrap}
 /* ============ configuração do Supabase ============
    Cole aqui o endereço do projeto e a chave pública (anon / publishable) que ficam em
    Supabase → Project Settings → API. Deixando em branco, o site funciona só neste aparelho. */
-const SUPABASE_URL='';
-const SUPABASE_KEY='';
+const SUPABASE_URL='https://yyfckypfehywmgqtqmeb.supabase.co';
+const SUPABASE_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl5ZmNreXBmZWh5d21ncXRxbWViIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3MTA3MzYsImV4cCI6MjExMzI4NjczNn0.tUO4NLu9juJmcZu3sm5njT-2DHBreF2Ki6m1nhy0ymc';
 const WANT_CLOUD=!!(SUPABASE_URL&&SUPABASE_KEY);
 const CLOUD=WANT_CLOUD&&!!window.supabase;
 const sb=CLOUD?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
@@ -408,19 +408,24 @@ async function refreshIfIdle(){
 
 /* ---- login ---- */
 let loggingOut=false;
+/* O Supabase exige um e-mail por baixo dos panos. A pessoa digita só o USUÁRIO; o site completa com este domínio interno. */
+const USER_DOMAIN='@edvania-salgados.com';
+const toEmail=u=>{u=String(u).trim().toLowerCase();return u.includes('@')?u:u+USER_DOMAIN};
+const toUser=e=>String(e||'').replace(USER_DOMAIN,'');
 function gate(html){$('#gate').hidden=false;$('#gate-box').innerHTML=html}
 const gateHead='<svg viewBox="0 0 540 640" class="g-logo"><use href="#coxinha"/></svg><div class="brand-font g-t">Edvania</div><div class="g-s">SALGADOS</div>';
 function showLogin(msg='',email=''){
   gate(gateHead+`<form id="f-login" class="form" style="grid-template-columns:1fr;margin-top:18px;text-align:left" autocomplete="on">
-   <label>E-mail<input type="email" name="email" required autocomplete="username" value="${esc(email)}"></label>
+   <label>Usuário<input type="text" name="user" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(email)}"></label>
    <label>Senha<input type="password" name="pass" required autocomplete="current-password"></label>
    <div class="login-err">${esc(msg)}</div><button class="btn" type="submit" style="justify-content:center">Entrar</button></form>`);
 }
 async function doLogin(f){
-  const email=f.elements.email.value.trim();
+  const user=f.elements.user.value.trim();
+  const email=toEmail(user);
   const btn=f.querySelector('button');btn.disabled=true;btn.textContent='Entrando…';
   const {data,error}=await sb.auth.signInWithPassword({email,password:f.elements.pass.value});
-  if(error){showLogin(/invalid|credentials/i.test(error.message)?'E-mail ou senha incorretos.':'Não foi possível entrar: '+error.message,email);return}
+  if(error){showLogin(/invalid|credentials/i.test(error.message)?'Usuário ou senha incorretos.':'Não foi possível entrar: '+error.message,user);return}
   await enter(data.session);
 }
 async function enter(session){
@@ -428,7 +433,7 @@ async function enter(session){
   try{
     await loadAll();startRealtime();
     $('#gate').hidden=true;
-    $('#side-user').innerHTML=`<small style="display:block;margin-bottom:2px">${esc((session&&session.user&&session.user.email)||'')}</small><button class="lo" data-action="logout">Sair</button>`;
+    $('#side-user').innerHTML=`<small style="display:block;margin-bottom:2px">${esc(toUser(session&&session.user&&session.user.email))}</small><button class="lo" data-action="logout">Sair</button>`;
     render();
   }catch(e){
     setSync('error');
@@ -982,9 +987,6 @@ $('#imp').addEventListener('change',e=>{
     catch(err){toast('Arquivo de backup inválido')}e.target.value=''};
   r.readAsText(file);
 });
-  SUPABASE_URL: "https://yyfckypfehywmgqtqmeb.supabase.co",
-  SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl5ZmNreXBmZWh5d21ncXRxbWViIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3MTA3MzYsImV4cCI6MjExMzI4NjczNn0.tUO4NLu9juJmcZu3sm5njT-2DHBreF2Ki6m1nhy0ymc"
-};
 
 if(WANT_CLOUD&&!CLOUD)gate(gateHead+'<p style="margin:16px 0"><b>Não consegui carregar o Supabase.</b><br><small style="color:var(--mut)">Verifique a internet e recarregue a página.</small></p>');
 else if(CLOUD)initCloud();
