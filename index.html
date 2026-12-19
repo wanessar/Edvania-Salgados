@@ -38,6 +38,19 @@ aside{position:sticky;top:0;height:100vh;background:var(--amber);padding:22px 16
 main{padding:26px 30px 60px;max-width:1200px;width:100%}
 .mobile-top,.bottom-nav{display:none}
 
+/* sync + login */
+.sync{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--brown)}
+.sync i{width:9px;height:9px;border-radius:50%;display:inline-block}
+.side-foot .sync{margin-bottom:8px;background:rgba(255,255,255,.55);padding:5px 12px;border-radius:99px}
+.side-foot .lo{display:block;margin:8px auto 0;font-size:12px;font-weight:700;color:var(--red);text-decoration:underline}
+#gate{position:fixed;inset:0;background:var(--amber);display:grid;place-items:center;z-index:100;padding:20px;overflow:auto}
+#gate[hidden]{display:none}
+#gate-box{background:#fff;border-radius:22px;padding:28px 26px;width:100%;max-width:380px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.2)}
+.g-logo{width:78px;height:auto}
+.g-t{font-size:36px;color:var(--red);line-height:1.05}
+.g-s{letter-spacing:.35em;color:var(--red);font-weight:700;font-size:13px;padding-left:.35em}
+.login-err{color:var(--red);font-size:14px;min-height:18px;font-weight:600}
+
 /* page header */
 .ph{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;margin-bottom:20px}
 .ph h1{font-family:'Rozha One',serif;font-weight:400;color:var(--red);font-size:34px;line-height:1.05}
@@ -217,6 +230,7 @@ td.n,th.n{text-align:right;white-space:nowrap}
 <div class="mobile-top">
   <svg viewBox="0 0 540 640"><use href="#coxinha"/></svg>
   <div><div class="brand-font">Edvania</div><small>SALGADOS</small></div>
+  <span class="sync" data-sync style="margin-left:auto"></span>
 </div>
 
 <div class="app">
@@ -227,16 +241,27 @@ td.n,th.n{text-align:right;white-space:nowrap}
       <div class="t2">Edvania</div>
     </div>
     <nav class="side-nav" id="sidenav"></nav>
-    <div class="side-foot">Coxinhas, pastéis, bolinhas de queijo e muito mais.</div>
+    <div class="side-foot"><div class="sync" data-sync></div><div id="side-user"></div>Coxinhas, pastéis, bolinhas de queijo e muito mais.</div>
   </aside>
   <main id="view"></main>
 </div>
 <nav class="bottom-nav" id="botnav"></nav>
 
+<div id="gate" hidden><div id="gate-box"></div></div>
 <div class="modal" id="modal" hidden><div class="sheet" id="sheet"></div></div>
 <input type="file" id="imp" accept="application/json,.json" hidden>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+/* ============ configuração do Supabase ============
+   Cole aqui o endereço do projeto e a chave pública (anon / publishable) que ficam em
+   Supabase → Project Settings → API. Deixando em branco, o site funciona só neste aparelho. */
+const SUPABASE_URL='';
+const SUPABASE_KEY='';
+const WANT_CLOUD=!!(SUPABASE_URL&&SUPABASE_KEY);
+const CLOUD=WANT_CLOUD&&!!window.supabase;
+const sb=CLOUD?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
+
 /* ============ utilidades ============ */
 const $=(s,e=document)=>e.querySelector(s);
 const $$=(s,e=document)=>[...e.querySelectorAll(s)];
@@ -271,19 +296,166 @@ const CATS=['Ingredientes','Embalagens','Gás','Energia','Entregas / transporte'
 const STATUS={pendente:'Pendente',producao:'Em produção',pronto:'Pronto',entregue:'Entregue',cancelado:'Cancelado'};
 const OPEN=['pendente','producao','pronto'];
 
-function fresh(){return{seq:0,products:[
-  {id:uid(),name:'Coxinha',price:1.5,active:true},
-  {id:uid(),name:'Pastel',price:2,active:true},
-  {id:uid(),name:'Bolinha de queijo',price:1.5,active:true},
-  {id:uid(),name:'Risole',price:1.5,active:true},
-  {id:uid(),name:'Kibe',price:1.5,active:true},
-  {id:uid(),name:'Enroladinho de salsicha',price:1.5,active:true}
- ],clients:[],orders:[],expenses:[]}}
+function defaultProducts(){return[['coxinha','Coxinha',1.5],['pastel','Pastel',2],['bolinha','Bolinha de queijo',1.5],['risole','Risole',1.5],['kibe','Kibe',1.5],['enroladinho','Enroladinho de salsicha',1.5]].map(([k,n,p])=>({id:'prod-'+k,name:n,price:p,active:true}))}
+function fresh(){return{seq:0,products:defaultProducts(),clients:[],orders:[],expenses:[]}}
 function load(){try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.orders)&&Array.isArray(r.products))return r}catch(e){}return fresh()}
-let S=load();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Não deu pra salvar neste navegador')}}
+let S=CLOUD?{seq:0,products:[],clients:[],orders:[],expenses:[]}:load();
 
-const UI={view:'dashboard',month:today().slice(0,7),ref:'delivery',q:'',fStatus:'',fPay:''};
+/* ---- sincronização com o Supabase ----
+   Cada item (produto, cliente, pedido, despesa) vira uma linha da tabela "records".
+   save() compara o que está na tela com o que já está na nuvem e envia só o que mudou. */
+const KINDS={product:'products',client:'clients',order:'orders',expense:'expenses'};
+const snap=new Map();
+const stable=o=>JSON.stringify(o,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((r,x)=>(r[x]=v[x],r),{}):v);
+const SYNC_LBL={ok:['Sincronizado','#2f8f4e'],saving:['Salvando…','#b7791f'],loading:['Carregando…','#b7791f'],error:['Sem conexão','#AD0910'],local:['Salvo neste aparelho','#6C4302']};
+function setSync(st){const [t,c]=SYNC_LBL[st];$$('[data-sync]').forEach(e=>{e.innerHTML=`<i style="background:${c}"></i>${t}`})}
+function pendingChanges(){
+  const up=[],seen=new Set();
+  for(const [kind,key] of Object.entries(KINDS))for(const o of S[key]){const k=kind+':'+o.id;seen.add(k);const j=stable(o);if(snap.get(k)!==j)up.push({k,kind,id:o.id,data:o,j})}
+  const del=[...snap.keys()].filter(k=>!seen.has(k));
+  return{up,del};
+}
+const hasPending=()=>{const p=pendingChanges();return p.up.length>0||p.del.length>0};
+let syncChain=Promise.resolve(true);
+function save(){
+  if(!CLOUD){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Não deu pra salvar neste navegador')}return Promise.resolve(true)}
+  syncChain=syncChain.then(doSync).then(()=>true,()=>false);
+  return syncChain;
+}
+async function doSync(){
+  const {up,del}=pendingChanges();
+  if(!up.length&&!del.length){setSync('ok');return}
+  setSync('saving');
+  try{
+    for(let i=0;i<up.length;i+=200){
+      const chunk=up.slice(i,i+200);
+      const {error}=await sb.from('records').upsert(chunk.map(x=>({kind:x.kind,id:x.id,data:x.data})));
+      if(error)throw error;
+      chunk.forEach(x=>snap.set(x.k,x.j));
+    }
+    const byKind={};
+    del.forEach(k=>{const ix=k.indexOf(':');const kd=k.slice(0,ix);(byKind[kd]=byKind[kd]||[]).push(k.slice(ix+1))});
+    for(const [kind,ids] of Object.entries(byKind))for(let i=0;i<ids.length;i+=100){
+      const part=ids.slice(i,i+100);
+      const {error}=await sb.from('records').delete().eq('kind',kind).in('id',part);
+      if(error)throw error;
+      part.forEach(id=>snap.delete(kind+':'+id));
+    }
+    setSync('ok');
+  }catch(e){setSync('error');toast('⚠ Sem conexão: a alteração ainda NÃO foi salva. Vou tentar de novo.');throw e}
+}
+async function loadAll(){
+  setSync('loading');
+  const rows=[];
+  for(let from=0;;from+=1000){
+    const {data,error}=await sb.from('records').select('kind,id,data').order('kind').order('id').range(from,from+999);
+    if(error)throw error;
+    rows.push(...data);if(data.length<1000)break;
+  }
+  const next={seq:0,products:[],clients:[],orders:[],expenses:[]};let seeded=false;
+  snap.clear();
+  for(const r of rows){
+    if(r.kind==='meta'){if(r.id==='seeded')seeded=true;continue}
+    const key=KINDS[r.kind];if(!key)continue;
+    next[key].push(r.data);snap.set(r.kind+':'+r.id,stable(r.data));
+  }
+  S=next;
+  if(!seeded){ // primeiro acesso: cadastra o cardápio inicial (ids fixos, não duplica)
+    S.products=defaultProducts();
+    const {error}=await sb.from('records').upsert({kind:'meta',id:'seeded',data:{at:Date.now()}});
+    if(error)throw error;
+    if(!(await save()))throw new Error('Não consegui gravar o cardápio inicial');
+  }
+  setSync('ok');
+}
+let chan=null,refreshTimer=null;
+function startRealtime(){
+  if(chan){sb.removeChannel(chan);chan=null}
+  chan=sb.channel('edvania-records').on('postgres_changes',{event:'*',schema:'public',table:'records'},onRemote).subscribe(st=>{
+    if(st==='SUBSCRIBED')setSync('ok');
+    else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'||st==='CLOSED')setSync('error');
+  });
+}
+function onRemote(p){
+  const rec=p.eventType==='DELETE'?p.old:p.new;if(!rec)return;
+  const kind=rec.kind,id=rec.id,key=KINDS[kind];if(!key)return;
+  const arr=S[key],i=arr.findIndex(x=>x.id===id);
+  if(p.eventType==='DELETE'){if(i>=0)arr.splice(i,1);snap.delete(kind+':'+id)}
+  else{
+    const d=p.new.data;
+    if(i>=0)arr[i]=d;else{arr.push(d);if(kind==='order'&&p.eventType==='INSERT')toast(`🔔 Novo pedido #${d.num} de ${d.client}`)}
+    snap.set(kind+':'+id,stable(d));
+  }
+  scheduleRefresh();
+}
+function scheduleRefresh(){
+  clearTimeout(refreshTimer);
+  refreshTimer=setTimeout(()=>{
+    if(!$('#gate').hidden)return;
+    const ae=document.activeElement;
+    if(ae&&ae.id==='q')$('#olist').innerHTML=olistHTML();else rerender();
+    if(UI.detail&&!$('#modal').hidden){
+      const o=S.orders.find(x=>x.id===UI.detail);
+      if(o){const st=$('#modal').scrollTop;showOrder(UI.detail);$('#modal').scrollTop=st}else closeModal();
+    }
+  },250);
+}
+async function refreshIfIdle(){
+  if(!CLOUD||!$('#gate').hidden)return;
+  if(hasPending()){save();return}
+  try{await loadAll();scheduleRefresh()}catch(e){setSync('error')}
+}
+
+/* ---- login ---- */
+let loggingOut=false;
+function gate(html){$('#gate').hidden=false;$('#gate-box').innerHTML=html}
+const gateHead='<svg viewBox="0 0 540 640" class="g-logo"><use href="#coxinha"/></svg><div class="brand-font g-t">Edvania</div><div class="g-s">SALGADOS</div>';
+function showLogin(msg='',email=''){
+  gate(gateHead+`<form id="f-login" class="form" style="grid-template-columns:1fr;margin-top:18px;text-align:left" autocomplete="on">
+   <label>E-mail<input type="email" name="email" required autocomplete="username" value="${esc(email)}"></label>
+   <label>Senha<input type="password" name="pass" required autocomplete="current-password"></label>
+   <div class="login-err">${esc(msg)}</div><button class="btn" type="submit" style="justify-content:center">Entrar</button></form>`);
+}
+async function doLogin(f){
+  const email=f.elements.email.value.trim();
+  const btn=f.querySelector('button');btn.disabled=true;btn.textContent='Entrando…';
+  const {data,error}=await sb.auth.signInWithPassword({email,password:f.elements.pass.value});
+  if(error){showLogin(/invalid|credentials/i.test(error.message)?'E-mail ou senha incorretos.':'Não foi possível entrar: '+error.message,email);return}
+  await enter(data.session);
+}
+async function enter(session){
+  gate(gateHead+'<p style="margin-top:16px;color:var(--mut)">Carregando seus pedidos…</p>');
+  try{
+    await loadAll();startRealtime();
+    $('#gate').hidden=true;
+    $('#side-user').innerHTML=`<small style="display:block;margin-bottom:2px">${esc((session&&session.user&&session.user.email)||'')}</small><button class="lo" data-action="logout">Sair</button>`;
+    render();
+  }catch(e){
+    setSync('error');
+    gate(gateHead+`<p style="margin:16px 0"><b>Não consegui carregar os dados.</b><br><small style="color:var(--mut)">${esc(e.message||e)}</small></p>
+     <div class="actions" style="justify-content:center"><button class="btn" data-action="retry">Tentar de novo</button><button class="btn ghost" data-action="logout">Sair</button></div>`);
+  }
+}
+async function doLogout(){
+  loggingOut=true;
+  try{await sb.auth.signOut()}catch(e){}
+  if(chan){sb.removeChannel(chan);chan=null}
+  S={seq:0,products:[],clients:[],orders:[],expenses:[]};snap.clear();closeModal();
+  $('#view').innerHTML='';$('#side-user').innerHTML='';
+  showLogin();loggingOut=false;
+}
+async function initCloud(){
+  setSync('loading');
+  const {data}=await sb.auth.getSession();
+  if(data&&data.session)enter(data.session);else showLogin();
+  sb.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_OUT'&&!loggingOut&&$('#gate').hidden)showLogin('Sua sessão expirou. Entre de novo.')});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshIfIdle()});
+  window.addEventListener('online',refreshIfIdle);
+  setInterval(()=>{if($('#gate').hidden&&hasPending())save()},15000);
+  setInterval(refreshIfIdle,120000);
+}
+
+const UI={view:'dashboard',month:today().slice(0,7),ref:'delivery',q:'',fStatus:'',fPay:'',detail:null};
 
 /* cálculos */
 const calc=o=>{const sub=sum(o.items,i=>i.qty*i.price);const total=Math.max(0,sub-(+o.discount||0)+(+o.fee||0));const paid=Math.min(+o.paid||0,total);return{sub,total,paid,due:Math.max(0,total-paid)}};
@@ -478,15 +650,16 @@ function vDespesas(){
 function vConfig(){
   return `<div class="ph"><div><h1>Ajustes</h1><p>Backup e dados do sistema</p></div></div>
   <div class="cfg">
-   <div class="hint">💡 Os dados ficam salvos <b>neste aparelho/navegador</b>. Faça um backup de vez em quando (e antes de trocar de celular ou limpar o navegador) — dá pra restaurar em qualquer aparelho.</div>
+   ${CLOUD?'<div class="hint">☁️ Os dados ficam <b>na nuvem</b> e aparecem em todos os aparelhos ao mesmo tempo. Ainda assim, vale baixar um backup de vez em quando.</div>':'<div class="hint">💡 Os dados ficam salvos <b>neste aparelho/navegador</b> (o Supabase ainda não foi configurado). Faça um backup de vez em quando — dá pra restaurar em qualquer aparelho.</div>'}
    <div class="card"><h3>💾 Backup</h3><div class="row">
      <button class="btn" data-action="export-json">Baixar backup (.json)</button>
      <button class="btn sec" data-action="import-json">Restaurar backup</button></div></div>
    <div class="card"><h3>📄 Exportar para Excel</h3><div class="row">
      <button class="btn sec" data-action="export-csv">Pedidos (.csv)</button>
      <button class="btn sec" data-action="export-csv-exp">Despesas (.csv)</button></div></div>
-   <div class="card"><h3>🧪 Dados de exemplo</h3><p style="color:var(--mut);margin-bottom:10px">Preenche o sistema com pedidos de mentirinha para você testar o painel. Substitui os pedidos atuais.</p>
+   <div class="card"><h3>🧪 Dados de exemplo</h3><p style="color:var(--mut);margin-bottom:10px">Preenche o sistema com pedidos de mentirinha para você testar o painel. ${CLOUD?'Só funciona com o sistema vazio.':'Substitui os pedidos atuais.'}</p>
      <div class="row"><button class="btn ghost" data-action="sample">Carregar exemplo</button><button class="btn danger" data-action="wipe">Apagar tudo</button></div></div>
+   ${CLOUD?'<div class="card"><h3>👤 Conta</h3><div class="row"><button class="btn ghost" data-action="logout">Sair desta conta</button></div></div>':''}
    <p class="sum">${S.orders.length} pedidos · ${S.clients.length} clientes · ${S.products.length} salgados · ${S.expenses.length} despesas</p>
   </div>`;
 }
@@ -497,11 +670,12 @@ function rerender(){const y=window.scrollY;renderNav();$('#view').innerHTML=VIEW
 
 /* ============ modal ============ */
 function openModal(title,html,wide){
+  UI.detail=null;
   $('#sheet').className='sheet'+(wide?' wide':'');
   $('#sheet').innerHTML=`<div class="sheet-h"><h2>${title}</h2><button data-action="close" aria-label="Fechar">✕</button></div><div class="sheet-b">${html}</div>`;
   $('#modal').hidden=false;$('#modal').scrollTop=0;document.body.style.overflow='hidden';
 }
-function closeModal(){$('#modal').hidden=true;document.body.style.overflow='';$('#sheet').innerHTML=''}
+function closeModal(){UI.detail=null;$('#modal').hidden=true;document.body.style.overflow='';$('#sheet').innerHTML=''}
 function toast(msg){const t=document.createElement('div');t.className='toast';t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),2400)}
 
 /* lista em modal (caixinhas clicáveis) */
@@ -536,7 +710,8 @@ function kpiClick(k){
 function go(v){UI.view=v;closeModal();render()}
 
 /* detalhes do pedido */
-function showOrder(id){
+function showOrder(id){_showOrder(id);if(!$('#modal').hidden)UI.detail=id}
+function _showOrder(id){
   const o=S.orders.find(x=>x.id===id);if(!o)return;
   const c=calc(o);
   openModal(`Pedido #${o.num}`,`
@@ -629,7 +804,7 @@ function recalcForm(){
   const total=Math.max(0,sub-(+f.elements.discount.value||0)+(+f.elements.fee.value||0));
   $('#f-total').textContent=money(total);return total;
 }
-function saveOrder(f){
+async function saveOrder(f){
   const items=readItems();
   const client=f.elements.client.value.trim();
   if(!client){toast('Informe o nome do cliente');return}
@@ -640,14 +815,27 @@ function saveOrder(f){
   if(f.elements.pstatus.value==='pago')paid=total;else if(f.elements.pstatus.value==='parcial')paid=Math.min(+f.elements.paidamt.value||0,total);
   const data={client,phone:fmtPhone(f.elements.phone.value),date:f.elements.date.value,deliveryDate:f.elements.ddate.value,deliveryTime:f.elements.dtime.value,type:f.elements.type.value,
     address:f.elements.type.value==='entrega'?f.elements.addr.value.trim():'',items,discount,fee,payMethod:f.elements.method.value,paid,status:f.elements.status.value,notes:f.elements.notes.value.trim()};
-  const id=f.dataset.id;
+  const isNew=!f.dataset.id;
+  const btn=f.querySelector('[type=submit]');btn.disabled=true;
+  let id=f.dataset.id;
   if(id){Object.assign(S.orders.find(o=>o.id===id),data)}
-  else{S.orders.push({id:uid(),num:++S.seq,createdAt:Date.now(),...data})}
+  else{
+    let n;
+    if(CLOUD){
+      const {data:nn,error}=await sb.rpc('next_order_num');
+      if(error){btn.disabled=false;toast('Não foi possível salvar: '+error.message);return}
+      n=nn;
+    }else n=++S.seq;
+    const o={id:uid(),num:n,createdAt:Date.now(),...data};
+    S.orders.push(o);id=o.id;f.dataset.id=id;
+  }
   // cliente
   const key=client.toLowerCase();let cl=S.clients.find(c=>c.name.trim().toLowerCase()===key);
   if(!cl){cl={id:uid(),name:client,phone:data.phone,address:data.address};S.clients.push(cl)}
   else{if(data.phone)cl.phone=data.phone;if(data.address)cl.address=data.address}
-  save();closeModal();rerender();toast(id?'Pedido atualizado ✓':'Pedido salvo ✓');
+  const ok=await save();btn.disabled=false;
+  if(!ok)return; // mantém a janela aberta; clicar em Salvar de novo tenta outra vez
+  closeModal();rerender();toast(isNew?'Pedido salvo ✓':'Pedido atualizado ✓');
 }
 
 /* formulários simples */
@@ -690,6 +878,7 @@ function exportCsvExp(){
   download(`despesas-edvania-${today()}.csv`,'\ufeff'+[['Data','Descrição','Categoria','Valor'],...rows].map(r=>r.map(csvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
 function sample(){
+  if(CLOUD&&(S.orders.length||S.expenses.length)){toast('Por segurança, só dá para carregar o exemplo com o sistema vazio.');return}
   if(!confirm('Isso vai substituir os pedidos, clientes e despesas atuais por dados de exemplo. Continuar?'))return;
   const names=['Maria Silva','João Pereira','Ana Souza','Carlos Lima','Fernanda Costa','Padaria Bom Pão','Escola Pequeno Mundo','Dona Francisca','Rafael Alves','Luciana Rocha'];
   const prods=S.products.filter(p=>p.active);const t=today();
@@ -705,7 +894,7 @@ function sample(){
   }
   S.orders.forEach(o=>{if(!S.clients.find(c=>c.name===o.client))S.clients.push({id:uid(),name:o.client,phone:o.phone,address:''})});
   for(let i=0;i<9;i++)S.expenses.push({id:uid(),date:addDays(-Math.floor(Math.random()*28)),desc:rnd(['Farinha de trigo','Frango','Queijo','Óleo','Gás de cozinha','Embalagens','Massa de pastel']),cat:rnd(CATS),amount:+(30+Math.random()*220).toFixed(2)});
-  save();UI.month=today().slice(0,7);render();toast('Dados de exemplo carregados');
+  save().then(()=>CLOUD&&sb.rpc('sync_order_seq'));UI.month=today().slice(0,7);render();toast('Dados de exemplo carregados');
 }
 
 /* ============ eventos ============ */
@@ -721,6 +910,8 @@ document.addEventListener('click',e=>{
     case'open':showOrder(id);break;
     case'wa':{const o=S.orders.find(x=>x.id===id);const w=window.open(waLink(o),'_blank','noopener');if(!w){copyText(waMsg(o)).then(ok=>toast(ok?'Seu navegador bloqueou a abertura. Mensagem copiada: cole no WhatsApp ✓':'Não consegui abrir o WhatsApp'))}break}
     case'copy-msg':{const o=S.orders.find(x=>x.id===id);copyText(waMsg(o)).then(ok=>toast(ok?'Mensagem copiada ✓':'Não consegui copiar'));break}
+    case'logout':doLogout();break;
+    case'retry':sb.auth.getSession().then(({data})=>data.session?enter(data.session):showLogin());break;
     case'new-order':orderForm();break;
     case'edit-order':orderForm(id);break;
     case'add-item':$('#items').insertAdjacentHTML('beforeend',itemRow());break;
@@ -766,6 +957,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('submit',e=>{
   e.preventDefault();const f=e.target,id=f.dataset.id;
+  if(f.id==='f-login')return doLogin(f);
   if(f.id==='f-order')return saveOrder(f);
   if(f.id==='f-client'){
     const d={name:f.elements.name.value.trim(),phone:fmtPhone(f.elements.phone.value),address:f.elements.address.value.trim()};if(!d.name)return;
@@ -786,12 +978,14 @@ $('#imp').addEventListener('change',e=>{
   const file=e.target.files[0];if(!file)return;
   const r=new FileReader();
   r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.orders)||!Array.isArray(d.products))throw 0;
-    if(confirm(`Restaurar backup com ${d.orders.length} pedidos? Os dados atuais serão substituídos.`)){S={seq:d.seq||0,products:d.products,clients:d.clients||[],orders:d.orders,expenses:d.expenses||[]};save();render();toast('Backup restaurado ✓')}}
+    if(confirm(`Restaurar backup com ${d.orders.length} pedidos? Os dados atuais serão substituídos.`)){S={seq:d.seq||0,products:d.products,clients:d.clients||[],orders:d.orders,expenses:d.expenses||[]};save().then(()=>CLOUD&&sb.rpc('sync_order_seq'));render();toast('Backup restaurado ✓')}}
     catch(err){toast('Arquivo de backup inválido')}e.target.value=''};
   r.readAsText(file);
 });
 
-render();
+if(WANT_CLOUD&&!CLOUD)gate(gateHead+'<p style="margin:16px 0"><b>Não consegui carregar o Supabase.</b><br><small style="color:var(--mut)">Verifique a internet e recarregue a página.</small></p>');
+else if(CLOUD)initCloud();
+else{setSync('local');render()}
 </script>
 </body>
 </html>
